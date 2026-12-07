@@ -10,7 +10,9 @@ Run from the repo root (generates its own small v7 datasets in a temporary folde
                        the pool wallets that traded.
   (D) calibration      synthetic curves give the expected threshold (and inf when unreachable);
                        on real control runs the pooled FPR at theta_cal is <= target and theta_cal
-                       does not rise when the target is relaxed; every run gets one row per config.
+                       does not rise when the target is relaxed; every run gets one row per config;
+                       owner-label columns: touch + far = owner FPs, control runs agree with the
+                       order label.
 """
 import os
 import sys
@@ -130,6 +132,10 @@ def main():
         ctrl = cal[cal["f_scenario"] == "control"]
         check("D control runs have no wash volume (recall undefined)",
               bool(ctrl["trade_pos"].eq(0).all()))
+        check("D owner label: fp_touch + fp_far = fp_owner; control runs agree with the order label",
+              np.allclose(cal["trade_fp_touch"] + cal["trade_fp_far"], cal["trade_fp_owner"])
+              and bool(ctrl["trade_pos_owner"].eq(0).all())
+              and np.allclose(ctrl["trade_fp_owner"], ctrl["trade_fp"]))
 
     print("\nRESULT:", "ALL PASS" if ok else "SOME FAILED")
     return 0 if ok else 1

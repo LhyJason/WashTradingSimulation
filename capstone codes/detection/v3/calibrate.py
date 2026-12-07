@@ -14,7 +14,10 @@ the ``scenarios`` sweep (scenario "control"; all five backgrounds, same seeds as
 the evasive sweep's control cells are the same runs).
 
 Every run of every sweep is then scored at its background's theta_cal, from its threshold curve:
-trade recall / precision / FPR (volume), the same-group recall, and wallet recall / FPR.
+trade recall / precision / FPR (volume), the same-group recall, and wallet recall / FPR; and,
+when the curves carry them (detection v2's owner label, 2026-10-18), recall / precision / FPR
+under the owner label with the FPR split touch / far. Control runs have no wash group, so the
+owner label does not change theta_cal.
 """
 import os
 
@@ -59,7 +62,11 @@ def score_at(curves: pd.DataFrame, thresholds: pd.DataFrame) -> pd.DataFrame:
     at = c[finite & np.isclose(c["theta"], c["theta_cal"].where(finite, -1))].copy()
     # theta_cal = inf: nothing flagged -> take the theta = 1.0 row and zero its positives
     none = c[~finite & np.isclose(c["theta"], 1.0)].copy()
-    for col in ("trade_tp", "trade_fp", "trade_tp_same", "wallet_tp", "wallet_fp"):
+    owner = "trade_tp_owner" in c.columns
+    counts = ["trade_tp", "trade_fp", "trade_tp_same", "wallet_tp", "wallet_fp"]
+    if owner:
+        counts += ["trade_tp_owner", "trade_fp_owner", "trade_fp_touch", "trade_fp_far"]
+    for col in counts:
         none[col] = 0
     at = pd.concat([at, none], ignore_index=True)
     at["trade_recall"] = _div(at["trade_tp"], at["trade_pos"])
@@ -68,6 +75,13 @@ def score_at(curves: pd.DataFrame, thresholds: pd.DataFrame) -> pd.DataFrame:
     at["trade_recall_same"] = _div(at["trade_tp_same"], at["trade_pos_same"])
     at["wallet_recall"] = _div(at["wallet_tp"], at["wallet_pos"])
     at["wallet_fpr"] = _div(at["wallet_fp"], at["wallet_neg"])
+    if owner:
+        at["trade_recall_owner"] = _div(at["trade_tp_owner"], at["trade_pos_owner"])
+        at["trade_precision_owner"] = _div(at["trade_tp_owner"],
+                                           at["trade_tp_owner"] + at["trade_fp_owner"])
+        at["trade_fpr_owner"] = _div(at["trade_fp_owner"], at["trade_neg_owner"])
+        at["trade_fpr_touch"] = _div(at["trade_fp_touch"], at["trade_neg_touch"])
+        at["trade_fpr_far"] = _div(at["trade_fp_far"], at["trade_neg_far"])
     return at.drop(columns=["theta"]).reset_index(drop=True)
 
 

@@ -12,16 +12,19 @@ Per (run, method):
   * at the main floor, trade counts for the other targets (``trade_tp_0.1`` etc.: 0.1%, 5%);
   * at the other floors, trade counts for the 1% target (``trade_tp_f0``, ``trade_tp_f0.3``, ...);
   * threshold-free, on the floor-0 scores: volume-weighted average precision and ROC-AUC (v1's
-    ``sweep`` / ``curve_summary``, ties handled).
+    ``sweep`` / ``curve_summary``, ties handled);
+  * the owner label (v2's ``owner_truth``, the primary label since 2026-10-18; first used in
+    detection v5): at the main floor and target, ``trade_{pos,neg,tp,fp}_owner``, the honest volume
+    and false positives split ``touch`` / ``far``, their ratios, and ``trade_ap_owner``.
 Counts are kept so that results can be pooled over runs.
 """
 import numpy as np
 import pandas as pd
 
 from detection.v1.evaluate import _div, curve_summary, sweep
-from detection.v2.evaluate import attach_truth
+from detection.v2.evaluate import attach_truth, owner_truth
 
-from .fusion import FLOORS, MAIN_FLOOR, MAIN_TARGET, METHODS, TARGETS, floor_tag
+from .fusion import FLOORS, MAIN_FLOOR, MAIN_TARGET, TARGETS, floor_tag
 
 
 def score_run(det, labels, null, thresholds: pd.DataFrame, background) -> list:
@@ -36,13 +39,17 @@ def score_run(det, labels, null, thresholds: pd.DataFrame, background) -> list:
     buyer = pairs["buyer"].to_numpy()
     seller = pairs["seller"].to_numpy()
     yw = wallets["is_wash"].to_numpy().astype(bool)
+    t = owner_truth(pairs, labels)
+    yo = t["is_wash_owner"].to_numpy()
+    touch, far = t["touch"].to_numpy(), t["far"].to_numpy()
+    pos_o, neg_o = q[yo].sum(), q[~yo].sum()
 
     def flags(m, fl, tag):
         s = scores[fl][m].to_numpy()
         return np.where(np.isnan(s), -np.inf, s) >= th.loc[(m, fl), f"theta_{tag}"]
 
     rows = []
-    for m in METHODS:
+    for m in null.methods:                    # v4's methods, or a later detector's (v6)
         row = dict(method=m, trade_pos=pos, trade_neg=neg, trade_pos_same=pos_same,
                    wallet_pos=int(yw.sum()), wallet_neg=int((~yw).sum()))
         f = flags(m, MAIN_FLOOR, MAIN_TARGET)
@@ -70,6 +77,19 @@ def score_run(det, labels, null, thresholds: pd.DataFrame, background) -> list:
                    wallet_fpr=_div(row["wallet_fp"], row["wallet_neg"]))
         cs = curve_summary(sweep(scores[0.0][m].to_numpy(), y, q))
         row.update(trade_ap=cs["avg_precision"], trade_roc_auc=cs["roc_auc"])
+        f = flags(m, MAIN_FLOOR, MAIN_TARGET)
+        o = dict(trade_pos_owner=pos_o, trade_neg_owner=neg_o,
+                 trade_neg_touch=q[touch].sum(), trade_neg_far=q[far].sum(),
+                 trade_tp_owner=float(q[f & yo].sum()), trade_fp_owner=float(q[f & ~yo].sum()),
+                 trade_fp_touch=float(q[f & touch].sum()), trade_fp_far=float(q[f & far].sum()))
+        o.update(trade_recall_owner=_div(o["trade_tp_owner"], pos_o),
+                 trade_precision_owner=_div(o["trade_tp_owner"],
+                                            o["trade_tp_owner"] + o["trade_fp_owner"]),
+                 trade_fpr_owner=_div(o["trade_fp_owner"], neg_o),
+                 trade_fpr_touch=_div(o["trade_fp_touch"], o["trade_neg_touch"]),
+                 trade_fpr_far=_div(o["trade_fp_far"], o["trade_neg_far"]))
+        o["trade_ap_owner"] = curve_summary(sweep(scores[0.0][m].to_numpy(), yo, q))["avg_precision"]
+        row.update(o)
         rows.append(row)
     return rows
 

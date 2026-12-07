@@ -11,8 +11,10 @@ Run from the repo root:
 ``washtrade/v8/data``).
 
 Detection and scoring are detection v4's, unchanged: ``detect_v4`` (channels, propagation),
-``fusion`` (control null, floor 0.5, exact thresholds) and ``evaluate.score_run``. Per-run work is
-v4's ``experiment.detect_one``. What v5 changes is the data:
+``fusion`` (control null, floor 0.5, exact thresholds) and ``evaluate.score_run``. Each results row
+also carries the beneficial-owner label with the touch/far split of the wash-run FPR (added here
+first, now part of v4's ``score_run``) and the run's ambiguous-clear volume share. What v5 changes
+is the data:
 
   * pass 1 (``null``) uses the control runs of the ``honest`` sweep. They cover all eight v8
     backgrounds (the four standard ones and their multi-unit ``_mu4`` versions) at the full seed
@@ -40,10 +42,11 @@ for _p in (_ROOT, _CAP):
 import pandas as pd
 
 from detection.v4.detector import detect_v4
-from detection.v4.experiment import detect_one
+from detection.v4.evaluate import score_run, wallet_table
 from detection.v4.fusion import MAIN_FLOOR, SINGLE, Null, thresholds
+from detection.v5.owner import ambiguity
 from washtrade.v8 import design as D
-from washtrade.v8.export import load_observable
+from washtrade.v8.export import load_labels, load_observable
 from washtrade.v8.generate import DEFAULT_OUT as V8_DEFAULT_OUT
 from washtrade.v8.generate import dataset_root
 
@@ -105,6 +108,18 @@ def load_null(data=DEFAULT_DATA):
 
 
 # --------------------------------------------------------------------------- pass 2
+def detect_one(run_dir, background, null, th, wallets=False):
+    """v4's detect_one on v8 data: same detection, same score_run rows (owner-label columns
+    included), plus the ambiguous-clear share. Returns (result rows, wallet frame or None)."""
+    trades = load_observable(run_dir)["trades"]
+    det = detect_v4(trades)
+    labels = load_labels(run_dir)
+    rows = score_run(det, labels, null, th[th["background"] == background], background)
+    amb = ambiguity(trades)
+    rows = [dict(r, ambiguous_volume_share=amb) for r in rows]
+    return rows, (wallet_table(det, labels) if wallets else None)
+
+
 def _part(sweep, data, table, shard, n_shards):
     return os.path.join(out_dir(sweep, data), "parts", f"{table}_{shard:03d}of{n_shards:03d}.csv")
 

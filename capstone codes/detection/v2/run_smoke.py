@@ -12,6 +12,9 @@ Run from the repo root (needs the v6 scenarios dataset for A-D; E generates its 
   (E) shards + merge   two shards of a small generated sweep merge into one row per run/config.
   (F) random walk      the closed-form return probability matches a Monte Carlo walk.
   (G) wallet table     one row per graph wallet; closed <=> x0 = 1 (single market); truth joins.
+  (H) owner label      owner wash volume >= same-group wash volume and both labels cover the same
+                       volume; touch + far = honest volume (curves: at every theta); the curve at
+                       0.9 reproduces evaluate's owner recall; on a control run both labels agree.
 """
 import os
 import sys
@@ -41,6 +44,7 @@ from washtrade.v6.generate import DEFAULT_OUT, dataset_root, merge as v6_merge, 
 
 RUNS = ["thin__triad__s000", "thick__triad_gap20__s001", "active__hard_hi__s000",
         "active__triad_camo_hi__s002", "thin__two_groups__s003", "active_dense__hard__s004"]
+CONTROL_RUN = "active__control__s000"
 
 
 def _same(a, b):
@@ -115,6 +119,28 @@ def main():
               _same(round(rec, 12), round(e2["trade_fixed_recall"], 12))
               and _same(round(fpr, 12), round(e2["trade_fixed_fpr"], 12)),
               f"recall {rec:.3f}, FPR {fpr:.3f}")
+
+        total = pairs["qty"].sum()
+        check("H owner wash volume >= same-group wash volume; both labels cover the same volume",
+              e2["trade_pos_owner"] >= same - 1e-9
+              and abs(e2["trade_pos_owner"] + e2["trade_neg_owner"] - total) < 1e-9
+              and abs(e2["trade_neg_touch"] + e2["trade_neg_far"] - e2["trade_neg_owner"]) < 1e-9,
+              f"owner {e2['trade_pos_owner']:.1f} vs order {wash:.1f}")
+        rec_o = r.trade_tp_owner / r.trade_pos_owner if r.trade_pos_owner else float("nan")
+        check("H curves: fp_touch + fp_far = fp_owner at every theta; at 0.9 = owner recall",
+              np.allclose(c["trade_fp_touch"] + c["trade_fp_far"], c["trade_fp_owner"])
+              and _same(round(rec_o, 12), round(e2["trade_fixed_recall_owner"], 12)),
+              f"owner recall {rec_o:.3f}")
+
+    d = os.path.join(base, CONTROL_RUN)
+    print(f"\n===== {CONTROL_RUN} =====")
+    det = detect(load_observable(d)["trades"], DetectorConfig(), horizon=load_meta(d)["config"]["sim_time"])
+    labels = load_labels(d)
+    e2, c = evaluate(det, labels), threshold_curve(det, labels)
+    check("H control run: owner label == order label",
+          e2["trade_pos_owner"] == 0 and e2["trade_neg_touch"] == 0
+          and np.allclose(c["trade_fp_owner"], c["trade_fp"])
+          and np.allclose(c["trade_fp_far"], c["trade_fp"]))
 
     print("\n===== E) shards + merge =====")
     with tempfile.TemporaryDirectory() as tmp:
