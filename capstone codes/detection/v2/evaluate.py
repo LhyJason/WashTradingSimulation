@@ -30,11 +30,17 @@ The detector is v1's (``detection.v1.pipeline.detect``), unchanged. What v2 adds
 * **Threshold curves** (``threshold_curve``). Trade- and wallet-level counts at a grid of
   thresholds, so any threshold rule (e.g. one calibrated on control runs) can be evaluated later
   without re-running the detector.
+* **Owner label** (``owner_truth``, added 2026-10-18; the primary label from then on). A pair is
+  wash iff buyer and seller are wallets of the same wash group, whatever the order type, so
+  same-group camouflage fills count as wash and cross-group fills do not. Honest volume under it
+  is split into ``touch`` (at least one side is a wash wallet: camouflage fills, interceptions,
+  cross-group fills) and ``far`` (neither side is). ``evaluate`` and ``threshold_curve`` carry the
+  owner columns next to the old ones; the old columns are unchanged.
 """
 import numpy as np
 import pandas as pd
 
-from detection.v1.evaluate import _div, evaluate as _v1_evaluate, pair_metrics
+from detection.v1.evaluate import _div, curve_summary, evaluate as _v1_evaluate, pair_metrics, sweep
 
 THETA_GRID = np.round(np.arange(0.50, 1.0001, 0.01), 2)
 
@@ -58,8 +64,21 @@ def attach_truth(det, labels) -> tuple:
     return pairs, wallets
 
 
+def owner_truth(pairs: pd.DataFrame, labels) -> pd.DataFrame:
+    """Columns is_wash_owner, touch, far for each pair (any pairs with buyer / seller wallets)."""
+    wl = labels["wallets"].set_index("wallet")
+    group = wl["group_id"].where(wl["is_wash"].astype(bool), -1)
+    gb = pairs["buyer"].map(group).fillna(-1).to_numpy()
+    gs = pairs["seller"].map(group).fillna(-1).to_numpy()
+    own = (gb >= 0) & (gb == gs)
+    touch = ~own & ((gb >= 0) | (gs >= 0))
+    return pd.DataFrame({"is_wash_owner": own, "touch": touch, "far": ~own & ~touch},
+                        index=pairs.index)
+
+
 def evaluate(det, labels) -> dict:
-    """v1's metric dict (same keys) + same-group trade metrics + pooled group leakage."""
+    """v1's metric dict (same keys) + same-group trade metrics + pooled group leakage
+    + owner-label trade metrics (volumes, recall / precision / FPR with the touch/far split, AP)."""
     out = _v1_evaluate(det, labels)
     pairs, _ = attach_truth(det, labels)
     same = pairs.assign(is_wash=pairs["is_wash_same_group"])
@@ -68,6 +87,22 @@ def evaluate(det, labels) -> dict:
                     if k in ("precision", "recall")})
     out["cross_group_wash_volume"] = float(
         pairs.loc[pairs["is_wash"] & ~pairs["is_wash_same_group"], "qty"].sum())
+    t = owner_truth(pairs, labels)
+    q = pairs["qty"].to_numpy().astype(float)
+    y = t["is_wash_owner"].to_numpy()
+    touch, far = t["touch"].to_numpy(), t["far"].to_numpy()
+    pos, neg, neg_touch, neg_far = q[y].sum(), q[~y].sum(), q[touch].sum(), q[far].sum()
+    out.update(trade_pos_owner=float(pos), trade_neg_owner=float(neg),
+               trade_neg_touch=float(neg_touch), trade_neg_far=float(neg_far))
+    for tag, col in (("fixed", "flag_fixed"), ("star", "flag_star")):
+        f = pairs[col].to_numpy().astype(bool)
+        tp, fp = q[f & y].sum(), q[f & ~y].sum()
+        out.update({f"trade_{tag}_precision_owner": _div(tp, tp + fp),
+                    f"trade_{tag}_recall_owner": _div(tp, pos),
+                    f"trade_{tag}_fpr_owner": _div(fp, neg),
+                    f"trade_{tag}_fpr_touch": _div(q[f & touch].sum(), neg_touch),
+                    f"trade_{tag}_fpr_far": _div(q[f & far].sum(), neg_far)})
+    out["trade_avg_precision_owner"] = curve_summary(sweep(pairs["score"], y, q))["avg_precision"]
     return out
 
 
@@ -110,9 +145,13 @@ def group_table(det, labels, theta=None) -> pd.DataFrame:
 
 
 def threshold_curve(det, labels, grid=THETA_GRID) -> pd.DataFrame:
-    """Counts at each threshold: trade volume (true/false positives, both truth labels) and
-    wallets (a wallet is flagged at theta iff r_i >= theta, as in v1)."""
+    """Counts at each threshold: trade volume (true/false positives under the order, same-group
+    and owner labels; owner false positives split touch/far) and wallets (a wallet is flagged at
+    theta iff r_i >= theta, as in v1)."""
     pairs, wallets = attach_truth(det, labels)
+    t = owner_truth(pairs, labels)
+    yo = t["is_wash_owner"].to_numpy()
+    touch, far = t["touch"].to_numpy(), t["far"].to_numpy()
     p = pairs                       # all pairs, as in v1's metrics (self-pairs: score NaN, never flagged)
     s = p["score"].to_numpy()
     q = p["qty"].to_numpy()
@@ -127,11 +166,17 @@ def threshold_curve(det, labels, grid=THETA_GRID) -> pd.DataFrame:
         rows.append(dict(theta=float(th),
                          trade_tp=float(q[f & y].sum()), trade_fp=float(q[f & ~y].sum()),
                          trade_tp_same=float(q[f & ys].sum()),
-                         wallet_tp=int((fw & yw).sum()), wallet_fp=int((fw & ~yw).sum())))
+                         wallet_tp=int((fw & yw).sum()), wallet_fp=int((fw & ~yw).sum()),
+                         trade_tp_owner=float(q[f & yo].sum()), trade_fp_owner=float(q[f & ~yo].sum()),
+                         trade_fp_touch=float(q[f & touch].sum()), trade_fp_far=float(q[f & far].sum())))
     df = pd.DataFrame(rows)
     df["trade_pos"] = float(q[y].sum())
     df["trade_neg"] = float(q[~y].sum())
     df["trade_pos_same"] = float(q[ys].sum())
     df["wallet_pos"] = int(yw.sum())
     df["wallet_neg"] = int((~yw).sum())
+    df["trade_pos_owner"] = float(q[yo].sum())
+    df["trade_neg_owner"] = float(q[~yo].sum())
+    df["trade_neg_touch"] = float(q[touch].sum())
+    df["trade_neg_far"] = float(q[far].sum())
     return df

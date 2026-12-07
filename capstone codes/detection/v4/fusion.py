@@ -91,15 +91,24 @@ class Null:
 
     ``control``: one row per control pair with columns background, qty and one per score in
     ``SINGLE`` (NaN for self-pairs). The honest volume of a background is all its control pair
-    volume, self-pairs included (they are never flagged), as in v1-v3's FPR."""
+    volume, self-pairs included (they are never flagged), as in v1-v3's FPR.
 
-    def __init__(self, control: pd.DataFrame):
+    ``singles`` / ``fusions`` default to v4's; a later detector passes its own lists (detection
+    v6 adds a cluster channel)."""
+
+    def __init__(self, control: pd.DataFrame, singles=None, fusions=None):
+        self.singles = list(SINGLE if singles is None else singles)
+        self.fusions = dict(FUSIONS if fusions is None else fusions)
         self.maps = {}
         self.total = {}
         for bg, d in control.groupby("background"):
             tot = float(d["qty"].sum())
             self.total[bg] = tot
-            self.maps[bg] = {c: Survival(d[c], d["qty"], tot) for c in SINGLE}
+            self.maps[bg] = {c: Survival(d[c], d["qty"], tot) for c in self.singles}
+
+    @property
+    def methods(self):
+        return self.singles + list(self.fusions)
 
     @property
     def backgrounds(self):
@@ -121,10 +130,10 @@ class Null:
         """One column per method: the raw score (BELOW under the floor) for single channels,
         z_S for fusions."""
         out = {}
-        for m in SINGLE:
+        for m in self.singles:
             s = pairs[m].to_numpy(dtype=float)
             out[m] = np.where(s >= floor, s, np.where(np.isnan(s), np.nan, BELOW))
-        for name, chans in FUSIONS.items():
+        for name, chans in self.fusions.items():
             out[name] = self.fused(bg, pairs, chans, floor)
         return pd.DataFrame(out, index=pairs.index)
 
@@ -158,7 +167,7 @@ def thresholds(control: pd.DataFrame, null: Null, targets=TARGETS, floors=FLOORS
         for fl in floors:
             sc = null.method_scores(bg, d, fl)
             tg = targets if fl == MAIN_FLOOR else {MAIN_TARGET: targets[MAIN_TARGET]}
-            for m in METHODS:
+            for m in null.methods:
                 row = dict(background=bg, method=m, floor=fl,
                            n_control_runs=int(d["run_id"].nunique()), honest_volume=tot)
                 for tag, tgt in tg.items():

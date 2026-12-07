@@ -18,8 +18,9 @@ floor and FPR target; see fusion.py).
 Pass 2 (``run``/``merge``, sharded and resumable like v3): every run of a sweep, scored with every
 method at its background's thresholds. Output ``<data>/ds_v7_<sweep>/detection_v4/``:
   results.csv   one row per (run, method): counts and ratios at the thresholds (main floor 0.5,
-                FPR targets 1% / 0.1% / 5%; other floors at 1%), AP, ROC-AUC, and the run's
-                design factors ``f_*`` (see evaluate.py)
+                FPR targets 1% / 0.1% / 5%; other floors at 1%), AP, ROC-AUC, the owner-label
+                columns, the run's ambiguous-clear volume share and design factors ``f_*``
+                (see evaluate.py)
   wallets.csv   ``scenarios`` sweep only: one row per (run, wallet), every channel's x0 and x
   parts/        per-shard files (a shard whose files exist is skipped unless --force)
 """
@@ -39,6 +40,7 @@ for _p in (_ROOT, _CAP):
 
 import pandas as pd
 
+from detection.v1.pairing import clear_stats
 from detection.v4.detector import detect_v4
 from detection.v4.evaluate import score_run, wallet_table
 from detection.v4.fusion import MAIN_FLOOR, SINGLE, Null, thresholds
@@ -109,10 +111,14 @@ def _part(sweep, data, table, shard, n_shards):
 
 
 def detect_one(run_dir, background, null, th, wallets=False):
-    """v4 detection + scoring of one run. Returns (result rows, wallet frame or None)."""
-    det = detect_v4(load_observable(run_dir)["trades"])
+    """v4 detection + scoring of one run, plus the run's ambiguous-clear volume share (the pairing
+    is pro-rata there). Returns (result rows, wallet frame or None)."""
+    trades = load_observable(run_dir)["trades"]
+    det = detect_v4(trades)
     labels = load_labels(run_dir)
     rows = score_run(det, labels, null, th[th["background"] == background], background)
+    amb = clear_stats(trades)["ambiguous_volume_share"]
+    rows = [dict(r, ambiguous_volume_share=amb) for r in rows]
     return rows, (wallet_table(det, labels) if wallets else None)
 
 

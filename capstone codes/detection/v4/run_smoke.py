@@ -11,7 +11,9 @@ Run from the repo root (generates its own small v7 datasets in a temporary folde
                        pairs like its raw score; at every theta the pooled control FPR is <= target,
                        and a looser target never raises theta.
   (E) runner           null + two shards + merge: one row per (run, method), a finished shard is
-                       skipped, merged rows equal a direct run, wallets only for scenarios.
+                       skipped, merged rows equal a direct run, wallets only for scenarios;
+                       owner label: touch + far adds up, both labels cover the same volume, control
+                       runs score the same under both; ambiguous-clear share in [0, 1].
 """
 import os
 import sys
@@ -191,6 +193,17 @@ def main():
         pooled = ctrl.groupby(["background", "method"])[fp_cols + ["trade_neg"]].sum()
         check("E control runs re-scored in pass 2: pooled FPR <= 1% at every floor (same runs as the null)",
               bool((pooled[fp_cols].div(pooled["trade_neg"], axis=0) <= 0.01 + 1e-12).all().all()))
+        allr = pd.concat([m, ms["results"]], ignore_index=True)
+        check("E owner label: honest = touch + far, false positives = touch + far",
+              np.allclose(allr["trade_neg_touch"] + allr["trade_neg_far"], allr["trade_neg_owner"])
+              and np.allclose(allr["trade_fp_touch"] + allr["trade_fp_far"], allr["trade_fp_owner"]))
+        check("E owner label: both labels cover the same volume",
+              np.allclose(allr["trade_pos_owner"] + allr["trade_neg_owner"],
+                          allr["trade_pos"] + allr["trade_neg"]))
+        check("E owner label: control runs score the same under both labels",
+              np.allclose(ctrl["trade_fp_owner"], ctrl["trade_fp"]) and (ctrl["trade_pos_owner"] == 0).all())
+        check("E ambiguous-clear share in [0, 1]",
+              bool(allr["ambiguous_volume_share"].dropna().between(0, 1).all()))
 
     print("\nRESULT:", "ALL PASS" if ok else "SOME FAILED")
     return 0 if ok else 1

@@ -9,6 +9,10 @@ Run from the repo root (generates its own small v7 and v8 datasets in a temporar
                      the v7 control runs (v8 defaults == v7, same seeds).
   (C) runner         two shards + merge: one row per (run, method), a finished shard is skipped,
                      merged rows equal a direct run, wallets for the honest sweep only.
+  (D) owner label    the touch/far split adds up, both labels cover the same volume, control runs
+                     score the same under both, rows without same-owner camouflage fills match v4.
+  (E) group signal   the group's net position equals minus everyone else's at every clear,
+                     cancel in [0, 1].
 """
 import os
 import sys
@@ -32,6 +36,7 @@ import pandas as pd
 from detection.v4 import experiment as E4
 from detection.v4.fusion import METHODS, TARGETS
 from detection.v5 import experiment as E
+from detection.v5 import group_signal as G
 from washtrade.v7.generate import merge as v7_merge, run_sweep as v7_run
 from washtrade.v8.generate import dataset_root, merge as v8_merge, run_sweep as v8_run
 
@@ -103,6 +108,38 @@ def main():
         pooled = ctrl.groupby(["background", "method"])[["trade_fp", "trade_neg"]].sum()
         check("C control runs re-scored in pass 2: pooled FPR <= 1%",
               bool((pooled["trade_fp"] / pooled["trade_neg"] <= 0.01 + 1e-12).all()))
+
+        # ------------------------------------------------------------------ D
+        print("\n===== D) owner label =====")
+        allr = pd.concat([m, mh["results"]], ignore_index=True)
+        close = lambda a, b: np.allclose(allr[a].to_numpy(float), allr[b].to_numpy(float))
+        check("D honest volume = touch + far",
+              np.allclose(allr["trade_neg_touch"] + allr["trade_neg_far"], allr["trade_neg_owner"]))
+        check("D false positives = touch + far",
+              np.allclose(allr["trade_fp_touch"] + allr["trade_fp_far"], allr["trade_fp_owner"]))
+        check("D both labels cover the same volume",
+              np.allclose(allr["trade_pos_owner"] + allr["trade_neg_owner"],
+                          allr["trade_pos"] + allr["trade_neg"]))
+        c = allr[allr["f_scenario"] == "control"]
+        check("D control runs: owner counts == v4 counts",
+              np.allclose(c["trade_fp_owner"], c["trade_fp"]) and (c["trade_pos_owner"] == 0).all())
+        same = allr[np.isclose(allr["trade_pos_owner"], allr["trade_pos"])]
+        check("D no same-owner camouflage fills -> owner tp/fp == v4 tp/fp",
+              np.allclose(same["trade_tp_owner"], same["trade_tp"])
+              and np.allclose(same["trade_fp_owner"], same["trade_fp"]), f"{len(same)} rows")
+        check("D owner label adds volume in some wash run",
+              bool((allr["trade_pos_owner"] > allr["trade_pos"] + 1e-9).any()))
+        check("D ambiguous-clear share in [0, 1]",
+              bool(allr["ambiguous_volume_share"].dropna().between(0, 1).all()))
+
+        # ------------------------------------------------------------------ E
+        print("\n===== E) group signal =====")
+        gs = pd.concat([G.run(sw, data, jobs=1, verbose=False) for sw in ("adversary", "honest")],
+                       ignore_index=True)
+        gs = gs[gs["n_traded"] > 0]
+        check("E group net == -(everyone else's net) at every clear",
+              bool((gs["conservation_err"] == 0).all()), f"{len(gs)} wash runs")
+        check("E cancel in [0, 1]", bool(gs["cancel"].between(0, 1).all()))
 
     print("\nRESULT:", "ALL PASS" if ok else "SOME FAILED")
     return 0 if ok else 1
