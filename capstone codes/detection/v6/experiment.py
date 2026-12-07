@@ -122,7 +122,9 @@ def detect_one(run_dir, background, null, th, wallets=False):
     det = detect_v6(trades)
     labels = load_labels(run_dir)
     rows = score_run(det, labels, null, th[th["background"] == background], background)
-    extra = dict(ambiguous_volume_share=ambiguity(trades))
+    extra = dict(ambiguous_volume_share=ambiguity(trades),
+                 est_wash_share=float(null.est_wash_share(background, det.pairs).max())
+                 if len(det.pairs) else float("nan"))
     for ch, st in det.graph_stats.items():
         extra.update({f"{k}_{ch}": v for k, v in st.items()})
     rows = [dict(r, **extra) for r in rows]
