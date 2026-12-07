@@ -13,7 +13,9 @@ Run from the repo root (generates its own small v8 dataset in a temporary folder
                        equal detection v5's on the same control runs.
   (C) null             pooled control FPR <= target for every method, cluster ones included; the
                        applicability table covers every background; where the channel is off,
-                       cluster methods flag nothing and v6's scores equal v4's.
+                       cluster methods flag nothing and v6's scores equal v4's; the run gate
+                       never fires on a control run and switches the channel off in a run with
+                       three times the control volume.
   (D) runner           two shards + merge: one row per (run, method), a finished shard is skipped,
                        merged rows equal the parts and a direct run, wallets for honest only.
   (E) owner label      touch + far adds up; control runs have no same-owner volume.
@@ -158,6 +160,21 @@ def main():
             good &= bool(np.array_equal(sc["v6"].to_numpy(), sc["v4"].to_numpy(), equal_nan=True))
             good &= bool((sc["cluster"].dropna() == -1).all())
         check("C channel off: v6 == v4 and cluster never above the floor", good)
+        null1, _ = E.load_null(data)
+        on = [bg for bg in app["background"] if null1.enabled[bg]]
+        worst = max(float(null1.est_wash_share(bg, control[control["background"] == bg]).max())
+                    for bg in on)
+        check("C run gate: no control run is gated", worst <= 0.5, f"max w_hat {worst:.2f}")
+        good = True
+        for bg in on:
+            d = control[control["background"] == bg]
+            d = d[d["run_id"] == d["run_id"].iloc[0]]
+            big = d.assign(qty=d["qty"] * 3 * null1.honest_volume[bg] / d["qty"].sum())
+            sc = null1.method_scores(bg, big)
+            good &= bool(np.isclose(null1.est_wash_share(bg, big).max(), 2 / 3))
+            good &= bool(np.array_equal(sc["v6"].to_numpy(), sc["v4"].to_numpy(), equal_nan=True))
+            good &= bool((sc["cluster"].dropna() == -1).all())
+        check("C run gate: a run with 3x the control volume (w_hat 2/3) has the channel off", good)
 
         # ------------------------------------------------------------------ D
         print("\n===== D) runner =====")

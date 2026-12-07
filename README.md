@@ -108,6 +108,7 @@ python "capstone codes/detection/v5/experiment.py" all --jobs 8 --data "capstone
 # 3f. (optional) detection v6 (cluster channel) on the v8 sweeps; or run detection/v6/results_detection_v6.ipynb
 python "capstone codes/detection/v6/run_smoke.py"
 python "capstone codes/detection/v6/experiment.py" all --jobs 8 --data "capstone codes/washtrade/v8/data"
+python "capstone codes/detection/v6/experiment_v7.py" all --jobs 8 --data "capstone codes/washtrade/v7/data"   # v6 on the v7 sweeps
 
 # 3g. (optional) final detector checks (needs step 3f): fresh seeds 1000-1099 with frozen thresholds, then CIs and the control-FPR figure
 python "capstone codes/detection/final/heldout.py" all --jobs 8 --seed0 1000 --n 100 --src "capstone codes/washtrade/v8/data" --out "capstone codes/washtrade/v8/data_heldout"
@@ -187,7 +188,7 @@ detection v3 runs the v2 detector, unchanged, on the five v7 sweeps, and scores 
 per background so that at most 1% of honest volume in that background's control runs is flagged. In `thin` and
 `thick`, each tactic alone barely matters: the initial score is binary, and one return to zero is enough. Combined
 tactics do work: rotation from 96 wallets, random size and residuals bring recall at the calibrated threshold to
-about 0.75, and about 0.35 with camouflage and a leg gap of 20. In the active markets detection is weak even against
+about 0.75, and about 0.2 with camouflage and a leg gap of 20 (beneficial-owner label; 0.35 under the order label). In the active markets detection is weak even against
 a fixed triad (recall 0.45 / 0.30), because honest wallets close their positions too. See
 `capstone codes/detection/v3/README.md`.
 
@@ -198,8 +199,9 @@ of a wallet's units undone by an opposite unit within W steps (round trips), and
 pairs that trade again within W steps (repeats). Each channel is propagated over the counterparty graph; a pair is
 as suspicious as its most extreme channel relative to the honest volume of the control runs, and thresholds are set
 exactly to a 1% pooled control FPR with a floor of 0.5. Over every wash cell of the v7 `evasive` sweep, recall at
-1% control FPR rises from 0.19 to 0.70 in `active` and from 0.22 to 0.65 in `active_dense`; every tactic alone is
-caught. A leg gap of 5 or more still defeats it in the active markets, and the FPR on honest volume of wash runs
+1% control FPR rises from 0.17 to 0.65 in `active` and from 0.21 to 0.61 in `active_dense` (beneficial-owner label,
+the primary label since all detectors were rescored with it; 0.19 to 0.70 and 0.22 to 0.65 under the order label);
+every tactic alone is caught. A leg gap of 5 or more still defeats it in the active markets, and the FPR on honest volume of wash runs
 (spillover through the network step) is not controlled and is reported next to recall. See
 `capstone codes/detection/v4/README.md`.
 
@@ -223,6 +225,21 @@ channel catches it. A pipeline evades v4 in the active markets: with D = 8 and i
 pipeline is cheap: wash volume is unchanged, and the cost is longer holding at wallet level, which the group hedges
 internally. Multi-unit honest orders weaken the closure channel, not the new ones. See
 `capstone codes/detection/v5/README.md`.
+
+## The final detector on the v7 sweeps, and a run gate (detection v6)
+
+`detection/v6/experiment_v7.py` runs detection v6 on the v7 sweeps, with v7's control runs as the null, as detection
+v4 did. On the evasive sweep (owner label) recall rises from v4's 0.645 to 0.746 in `active` and from 0.606 to 0.711
+in `active_dense`; thin and thick are unchanged, because the cluster channel is off there. The gain is largest
+against pool rotation (pool 96: 0.53 -> 0.75), and a gap of 20 steps still largely evades (0.11 -> 0.25).
+
+The v7 sweeps also exposed a failure: when a wash group carries most of a run's volume, the honest wallets form the
+smaller closed block and the cluster channel flags them (FPR in wash runs 60% in `active_thin`). Two closed blocks are
+symmetric on the graph; the volume an honest market of the background produces is not, and the control runs give it.
+A run gate now switches the channel off in a run whose estimated wash share 1 - H/T exceeds 0.5 (H: mean control
+volume, T: the run's volume). No control run is gated, so every threshold is unchanged; the failing cases drop to
+5.8% (`active_thin`) and 3.8% (block rounds in `active`), and the v8 adversary results do not change. See
+`capstone codes/detection/v6/README.md`.
 
 ## How far the final detector's numbers hold (detection/final)
 
