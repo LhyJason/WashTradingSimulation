@@ -43,7 +43,7 @@ capstone codes/
     v4/               multi-channel detector: closure + short-window round-trip and same-pair-repeat channels, control-null fusion
     v5/               the v4 detector, unchanged, against the v8 adversary and multi-unit honest backgrounds
     v6/               v4 + a cluster channel (Louvain communities): flags groups whose volume stays inside the group; fused with v4
-    final/            uncertainty of the final detector (v6): seed-level CIs, fresh-seed validation with frozen thresholds, run-level control FPR
+    final/            uncertainty of the final detector (v6): seed-level CIs, fresh-seed validation with frozen thresholds, run-level control FPR; on v8 and on v7 (the final report's data)
 ```
 
 The folder name `capstone codes` contains a space, so it is not directly importable. Every entry point and
@@ -124,6 +124,11 @@ python "capstone codes/detection/final/heldout.py" all --jobs 8 --seed0 1000 --n
 python "capstone codes/detection/final/seed_ci.py" "capstone codes/detection/final" "capstone codes/washtrade/v8/data"
 python "capstone codes/detection/final/seed_ci.py" "capstone codes/detection/final" "capstone codes/washtrade/v8/data_heldout" _heldout
 python "capstone codes/detection/final/control_fpr.py" "capstone codes/detection/final" "capstone codes/washtrade/v8/data" "capstone codes/washtrade/v8/data_heldout"
+
+# 3h. (optional) the final report's checks on the v7 sweeps (needs step 3f's experiment_v7.py run): fresh seeds 1000-1099, CIs, control-FPR figure
+python "capstone codes/detection/final/heldout_v7.py" all --jobs 8 --src "capstone codes/washtrade/v7/data" --out "capstone codes/washtrade/v7/data_heldout"
+python "capstone codes/detection/final/validation_v7.py" "capstone codes/detection/final" "capstone codes/washtrade/v7/data" "capstone codes/washtrade/v7/data_heldout"
+python "capstone codes/detection/final/run_smoke.py" "capstone codes/washtrade/v7/data" "capstone codes/washtrade/v7/data_heldout"
 ```
 
 Generated data is written to `capstone codes/**/data/`, which is git-ignored. Given the same seeds and the pinned
@@ -258,7 +263,9 @@ were rerun on 100 seeds never used before (1000-1099, 14,000 runs) and scored wi
 false-positive rate in wash runs does not change. The control-run FPR, calibrated to 1% in sample, is 3.3% on the fresh
 active controls (95% CI 1.1-6.3%). Run by run, most control runs have no false positive and a few carry most of
 them: the closure channel saturates in a handful of honest active runs, and the cluster channel flags nothing there.
-See `capstone codes/detection/final/README.md`.
+The same checks on the v7 sweeps, the data of the final report (`heldout_v7.py`, `validation_v7.py`, 52,000 fresh
+runs), give the same picture: recall in `active` 0.746 -> 0.746, and the fresh active control FPR 3.3% against 1% in sample.
+See `capstone codes/detection/final/README.md`, section 4.
 
 ## Dataset layout (produced by `washtrade/v3/generate.py`; v4 writes the same layout under schema `washtrade.v4/1`, v6 under `washtrade.v6/1`, v7 under `washtrade.v7/1`, v8 under `washtrade.v8/1`)
 
